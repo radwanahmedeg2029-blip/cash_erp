@@ -295,8 +295,57 @@ END;
 $$;
 
 -- 10. تفعيل التحديث اللحظي (Supabase Realtime) لجميع الجداول
-ALTER PUBLICATION supabase_realtime ADD TABLE
-  public.treasury_settings,
-  public.app_users,
-  public.collections,
-  public.disbursements;
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE
+    public.treasury_settings,
+    public.app_users,
+    public.collections,
+    public.disbursements;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+-- 11. صلاحيات الوصول الآمنة (منع قراءة password_hash والسماح بعمل الجداول والدوال)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
+-- حماية عمود password_hash من القراءة المباشرة
+REVOKE ALL ON public.app_users FROM anon, authenticated;
+GRANT SELECT (
+  id, full_name, username, role, status,
+  view_rep_report, view_customer_report, view_treasury_report,
+  export_pdf, share_whatsapp, share_email, created_at
+) ON public.app_users TO anon, authenticated;
+GRANT DELETE ON public.app_users TO anon, authenticated;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.treasury_settings TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.collections TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.disbursements TO anon, authenticated;
+GRANT SELECT ON public.treasury_ledger TO anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.authenticate_app_user(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_app_user(TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_app_user(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN) TO anon, authenticated;
+
+-- تفعيل RLS مع سياسات واضحة تمنع الحجب الصامت للجداول
+ALTER TABLE public.treasury_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.collections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.disbursements ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "allow_app_access_treasury_settings" ON public.treasury_settings;
+CREATE POLICY "allow_app_access_treasury_settings" ON public.treasury_settings
+  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "allow_app_access_app_users" ON public.app_users;
+CREATE POLICY "allow_app_access_app_users" ON public.app_users
+  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "allow_app_access_collections" ON public.collections;
+CREATE POLICY "allow_app_access_collections" ON public.collections
+  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "allow_app_access_disbursements" ON public.disbursements;
+CREATE POLICY "allow_app_access_disbursements" ON public.disbursements
+  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+

@@ -116,6 +116,11 @@ function mapDisbursement(row: DbDisbursementRow): DisbursementRecord {
 
 function formatSupabaseError(error: { message?: string; code?: string } | null, fallback: string): Error {
   if (!error) return new Error(fallback);
+  if (error.message?.toLowerCase().includes('secret api key')) {
+    return new Error(
+      'تم إدخال المفتاح السري (Secret key) في VITE_SUPABASE_ANON_KEY. يرجى استبداله بالمفتاح العام (Publishable key الذي يبدأ بـ sb_publishable_ أو مفتاح anon public) من إعدادات Supabase → API Keys.'
+    );
+  }
   if (error.code === '23505') return new Error('اسم الدخول مستخدم بالفعل، يرجى اختيار اسم آخر.');
   if (error.code === '23503') return new Error('لا يمكن حذف هذا السجل لارتباطه بعمليات مالية مسجلة.');
   return new Error(error.message || fallback);
@@ -227,8 +232,15 @@ export class SupabaseRealtimeDataService implements IDataService {
     if (!row) return { error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
     if (row.status !== 'active') return { error: 'هذا الحساب موقوف حالياً. يرجى مراجعة مدير النظام.' };
 
-    await this.refreshAll();
-    return { user: mapUser(row) };
+    const refreshed = await this.refreshAll();
+    const mapped = mapUser(row);
+    if (refreshed.users.length === 0) {
+      return {
+        error:
+          'تم التحقق من بيانات الدخول، لكن سياسات الأمان (RLS) في Supabase تمنع قراءة الجداول. يرجى تنفيذ أوامر الصلاحيات (RLS / Policies) في SQL Editor.',
+      };
+    }
+    return { user: mapped };
   }
 
   async createCollection(input: CreateCollectionInput): Promise<CollectionRecord> {

@@ -129,7 +129,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   // Keep active user's permissions/status synced in real-time
   useEffect(() => {
-    if (!currentUser || isInitializing) return;
+    if (!currentUser || isInitializing || db.users.length === 0) return;
     const latest = db.users.find((u) => u.id === currentUser.id);
     if (!latest) {
       sessionService.clearSession();
@@ -161,6 +161,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     if (result.error || !result.user) {
       return { ok: false, error: result.error || 'تعذر تسجيل الدخول.' };
     }
+    setDb(dataService.getSnapshot());
     setLoginNotice(null);
     setCurrentUser(result.user);
     // Strict policy: rep is NOT stored in sessionStorage; admin & treasurer ARE stored in sessionStorage

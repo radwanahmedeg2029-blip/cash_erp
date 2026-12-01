@@ -8,8 +8,11 @@ const hasValidUrl =
   !rawUrl.includes('YOUR_PROJECT_ID') &&
   rawUrl.includes('.supabase.');
 
+export const isSecretKeyMisconfigured = rawAnonKey.startsWith('sb_secret_');
+
 const hasValidKey =
-  rawAnonKey.length > 20 && !rawAnonKey.includes('YOUR_SUPABASE_ANON_KEY');
+  rawAnonKey.length > 20 &&
+  !rawAnonKey.includes('YOUR_SUPABASE_ANON_KEY');
 
 export const isSupabaseConfigured = hasValidUrl && hasValidKey;
 
