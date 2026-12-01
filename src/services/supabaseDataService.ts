@@ -66,7 +66,6 @@ function mapUser(row: DbUserRow): User {
     id: row.id,
     fullName: row.full_name,
     username: row.username,
-    // Password hashes are never returned to the browser client
     password: '',
     role: row.role,
     status: row.status,
@@ -117,12 +116,8 @@ function mapDisbursement(row: DbDisbursementRow): DisbursementRecord {
 
 function formatSupabaseError(error: { message?: string; code?: string } | null, fallback: string): Error {
   if (!error) return new Error(fallback);
-  if (error.code === '23505') {
-    return new Error('اسم الدخول مستخدم بالفعل، يرجى اختيار اسم آخر.');
-  }
-  if (error.code === '23503') {
-    return new Error('لا يمكن حذف هذا السجل لارتباطه بعمليات مالية مسجلة.');
-  }
+  if (error.code === '23505') return new Error('اسم الدخول مستخدم بالفعل، يرجى اختيار اسم آخر.');
+  if (error.code === '23503') return new Error('لا يمكن حذف هذا السجل لارتباطه بعمليات مالية مسجلة.');
   return new Error(error.message || fallback);
 }
 
@@ -164,7 +159,6 @@ export class SupabaseRealtimeDataService implements IDataService {
 
   private startRealtimeChannel(): void {
     if (this.channel) return;
-
     const handleChange = () => {
       void this.refreshAll();
     };
@@ -179,9 +173,7 @@ export class SupabaseRealtimeDataService implements IDataService {
   }
 
   async refreshAll(): Promise<AppDatabaseState> {
-    if (this.refreshPromise) {
-      return this.refreshPromise;
-    }
+    if (this.refreshPromise) return this.refreshPromise;
 
     this.refreshPromise = (async () => {
       const [settingsRes, usersRes, collectionsRes, disbursementsRes] = await Promise.all([
@@ -191,12 +183,12 @@ export class SupabaseRealtimeDataService implements IDataService {
         this.client.from('disbursements').select('*').order('created_at', { ascending: false }),
       ]);
 
-      if (settingsRes.error) throw formatSupabaseError(settingsRes.error, 'تعذر تحميل إعدادات الخزينة من Supabase.');
-      if (usersRes.error) throw formatSupabaseError(usersRes.error, 'تعذر تحميل قائمة المستخدمين من Supabase.');
-      if (collectionsRes.error) throw formatSupabaseError(collectionsRes.error, 'تعذر تحميل التحصيلات من Supabase.');
-      if (disbursementsRes.error) throw formatSupabaseError(disbursementsRes.error, 'تعذر تحميل حركات الصرف من Supabase.');
+      if (settingsRes.error) throw formatSupabaseError(settingsRes.error, 'تعذر تحميل إعدادات الخزينة.');
+      if (usersRes.error) throw formatSupabaseError(usersRes.error, 'تعذر تحميل المستخدمين.');
+      if (collectionsRes.error) throw formatSupabaseError(collectionsRes.error, 'تعذر تحميل التحصيلات.');
+      if (disbursementsRes.error) throw formatSupabaseError(disbursementsRes.error, 'تعذر تحميل الصرف.');
 
-      const nextState: AppDatabaseState = {
+      this.state = {
         version: 2,
         openingBalance: settingsRes.data ? Number(settingsRes.data.opening_balance) : 0,
         currency: settingsRes.data?.currency || 'ج.م',
@@ -206,9 +198,8 @@ export class SupabaseRealtimeDataService implements IDataService {
         lastUpdated: new Date().toISOString(),
       };
 
-      this.state = nextState;
       this.emit();
-      return nextState;
+      return this.state;
     })();
 
     try {
@@ -230,19 +221,11 @@ export class SupabaseRealtimeDataService implements IDataService {
       p_username: username.trim(),
       p_password: password,
     });
-
-    if (error) {
-      return { error: 'تعذر الاتصال بقاعدة بيانات Supabase للتحقق من الدخول.' };
-    }
+    if (error) return { error: 'تعذر الاتصال بقاعدة بيانات Supabase للتحقق من الدخول.' };
 
     const row = Array.isArray(data) ? (data[0] as DbUserRow | undefined) : undefined;
-    if (!row) {
-      return { error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
-    }
-
-    if (row.status !== 'active') {
-      return { error: 'هذا الحساب موقوف حالياً. يرجى مراجعة مدير النظام.' };
-    }
+    if (!row) return { error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
+    if (row.status !== 'active') return { error: 'هذا الحساب موقوف حالياً. يرجى مراجعة مدير النظام.' };
 
     await this.refreshAll();
     return { user: mapUser(row) };
@@ -263,21 +246,16 @@ export class SupabaseRealtimeDataService implements IDataService {
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw formatSupabaseError(error, 'تعذر حفظ عملية التحصيل.');
-    }
-
+    if (error || !data) throw formatSupabaseError(error, 'تعذر حفظ عملية التحصيل.');
     await this.refreshAll();
     return mapCollection(data as DbCollectionRow);
   }
 
   async confirmCollection(input: ConfirmCollectionInput): Promise<CollectionRecord> {
-    const actual = Math.round(input.actualAmount * 100) / 100;
-
     const { data, error } = await this.client
       .from('collections')
       .update({
-        actual_amount: actual,
+        actual_amount: Math.round(input.actualAmount * 100) / 100,
         status: 'confirmed',
         confirmed_at: new Date().toISOString(),
         confirmed_by_id: input.confirmedById,
@@ -288,10 +266,7 @@ export class SupabaseRealtimeDataService implements IDataService {
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw formatSupabaseError(error, 'تعذر تأكيد استلام التحصيل.');
-    }
-
+    if (error || !data) throw formatSupabaseError(error, 'تعذر تأكيد استلام التحصيل.');
     await this.refreshAll();
     return mapCollection(data as DbCollectionRow);
   }
@@ -319,19 +294,14 @@ export class SupabaseRealtimeDataService implements IDataService {
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw formatSupabaseError(error, 'تعذر تحديث بيانات التحصيل.');
-    }
-
+    if (error || !data) throw formatSupabaseError(error, 'تعذر تحديث بيانات التحصيل.');
     await this.refreshAll();
     return mapCollection(data as DbCollectionRow);
   }
 
   async deleteCollection(collectionId: string): Promise<void> {
     const { error } = await this.client.from('collections').delete().eq('id', collectionId);
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر حذف عملية التحصيل.');
-    }
+    if (error) throw formatSupabaseError(error, 'تعذر حذف عملية التحصيل.');
     await this.refreshAll();
   }
 
@@ -349,10 +319,7 @@ export class SupabaseRealtimeDataService implements IDataService {
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw formatSupabaseError(error, 'تعذر تسجيل حركة الصرف.');
-    }
-
+    if (error || !data) throw formatSupabaseError(error, 'تعذر تسجيل حركة الصرف.');
     await this.refreshAll();
     return mapDisbursement(data as DbDisbursementRow);
   }
@@ -370,19 +337,14 @@ export class SupabaseRealtimeDataService implements IDataService {
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw formatSupabaseError(error, 'تعذر تعديل حركة الصرف.');
-    }
-
+    if (error || !data) throw formatSupabaseError(error, 'تعذر تعديل حركة الصرف.');
     await this.refreshAll();
     return mapDisbursement(data as DbDisbursementRow);
   }
 
   async deleteDisbursement(id: string): Promise<void> {
     const { error } = await this.client.from('disbursements').delete().eq('id', id);
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر حذف حركة الصرف.');
-    }
+    if (error) throw formatSupabaseError(error, 'تعذر حذف حركة الصرف.');
     await this.refreshAll();
   }
 
@@ -401,15 +363,9 @@ export class SupabaseRealtimeDataService implements IDataService {
       p_share_email: input.permissions.shareEmail,
     });
 
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر إنشاء المستخدم الجديد.');
-    }
-
+    if (error) throw formatSupabaseError(error, 'تعذر إنشاء المستخدم الجديد.');
     const row = Array.isArray(data) ? (data[0] as DbUserRow | undefined) : undefined;
-    if (!row) {
-      throw new Error('تعذر قراءة بيانات المستخدم بعد الإنشاء.');
-    }
-
+    if (!row) throw new Error('تعذر قراءة بيانات المستخدم بعد الإنشاء.');
     await this.refreshAll();
     return mapUser(row);
   }
@@ -430,15 +386,9 @@ export class SupabaseRealtimeDataService implements IDataService {
       p_share_email: input.permissions.shareEmail,
     });
 
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر حفظ تعديلات المستخدم.');
-    }
-
+    if (error) throw formatSupabaseError(error, 'تعذر حفظ تعديلات المستخدم.');
     const row = Array.isArray(data) ? (data[0] as DbUserRow | undefined) : undefined;
-    if (!row) {
-      throw new Error('المستخدم غير موجود.');
-    }
-
+    if (!row) throw new Error('المستخدم غير موجود.');
     await this.refreshAll();
     return mapUser(row);
   }
@@ -453,34 +403,32 @@ export class SupabaseRealtimeDataService implements IDataService {
     }
 
     const { error } = await this.client.from('app_users').delete().eq('id', userId);
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر حذف المستخدم.');
-    }
+    if (error) throw formatSupabaseError(error, 'تعذر حذف المستخدم.');
     await this.refreshAll();
   }
 
   async updateOpeningBalance(amount: number): Promise<void> {
-    const rounded = Math.round(amount * 100) / 100;
-    const { error } = await this.client
-      .from('treasury_settings')
-      .upsert({
-        id: 1,
-        opening_balance: rounded,
-        currency: this.state.currency,
-        updated_at: new Date().toISOString(),
-      });
-
-    if (error) {
-      throw formatSupabaseError(error, 'تعذر تحديث الرصيد الافتتاحي.');
-    }
+    const { error } = await this.client.from('treasury_settings').upsert({
+      id: 1,
+      opening_balance: Math.round(amount * 100) / 100,
+      currency: this.state.currency,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) throw formatSupabaseError(error, 'تعذر تحديث الرصيد الافتتاحي.');
     await this.refreshAll();
   }
 
   async resetDemoData(): Promise<AppDatabaseState> {
-    const delCol = await this.client.from('collections').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    const delCol = await this.client
+      .from('collections')
+      .delete()
+      .neq('id', '00000000-0000-0000-0000-000000000000');
     if (delCol.error) throw formatSupabaseError(delCol.error, 'تعذر إفراغ جدول التحصيلات.');
 
-    const delDis = await this.client.from('disbursements').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    const delDis = await this.client
+      .from('disbursements')
+      .delete()
+      .neq('id', '00000000-0000-0000-0000-000000000000');
     if (delDis.error) throw formatSupabaseError(delDis.error, 'تعذر إفراغ جدول الصرف.');
 
     await this.updateOpeningBalance(0);
